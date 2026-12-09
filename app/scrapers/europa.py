@@ -150,8 +150,17 @@ CIRCUIT_NAME_MAP = {
 # which gives a localised "Sunday 1 Nov" with no year on it. Every one of
 # the 608 links carries a trailing ISO date, and an id that doubles as the
 # dedup key — so the one durable thing on the page is the thing we key on.
+#
+# December 2026: every link gained a "?list=1" on the end. The pattern was
+# anchored to the end of the href, so it matched none of 1,655 cards and the
+# source went back to a clean run with nothing found. The tail is now
+# allowed a query string or fragment, and the booking link is stored without
+# it. The same redesign put a countdown inside the circuit's span
+# (<small class="agendaDans">In 3 days</small>) and wrapped the organiser in
+# span.agendaOrgaNom, so both names are read from their own element.
 CARD_SEL = "div.agendaLigne"
-HREF_DATE_RE = re.compile(r"/trackday/(\d+)/[a-z0-9-]*?-(\d{4}-\d{2}-\d{2})/?$")
+HREF_DATE_RE = re.compile(
+    r"/trackday/(\d+)/[a-z0-9-]*?-(\d{4}-\d{2}-\d{2})/?(?:[?#].*)?$")
 PRICE_RE = re.compile(r"(?:from\s*)?(£|€)\s*([\d.,]+)", re.I)
 
 # The circuit's country comes off the flag image beside its name. The old
@@ -168,6 +177,33 @@ def _card_text(card, cls: str) -> str:
     if not node:
         return ""
     return " ".join(node.text(separator=" ", strip=True).split())
+
+
+def _card_circuit(card) -> str:
+    """The venue name without the countdown that now shares its span."""
+    node = card.css_first("div.agendaCircuit")
+    if not node:
+        return ""
+    span = node.css_first("span")
+    if span:
+        own = " ".join(span.text(deep=False, separator=" ", strip=True).split())
+        if own:
+            return own
+    text = " ".join(node.text(separator=" ", strip=True).split())
+    for small in node.css("small"):
+        tail = " ".join(small.text(separator=" ", strip=True).split())
+        if tail and text.endswith(tail):
+            text = text[: -len(tail)].strip()
+    return text
+
+
+def _card_organiser(card) -> str:
+    node = card.css_first("span.agendaOrgaNom")
+    if node:
+        name = " ".join(node.text(separator=" ", strip=True).split())
+        if name:
+            return name
+    return _card_text(card, "agendaOrganisateur")
 
 
 def _card_country(card) -> str:
@@ -252,8 +288,8 @@ async def fetch() -> list[RawEvent]:
         if event_date < today:
             continue
 
-        circuit_raw = _card_text(card, "agendaCircuit")
-        organiser = _card_text(card, "agendaOrganisateur") or "Europa Trackdays"
+        circuit_raw = _card_circuit(card)
+        organiser = _card_organiser(card) or "Europa Trackdays"
         desc = _card_text(card, "agendaResume")
         if not circuit_raw:
             continue
@@ -294,7 +330,7 @@ async def fetch() -> list[RawEvent]:
         currency = "EUR"; price_text = None
         pm = PRICE_RE.search(desc)
         if pm:
-            sym, amt = pm.group(1), pm.group(2)
+            sym, amt = pm.group(1), pm.group(2).rstrip(".,")
             currency = "GBP" if sym == "£" else "EUR"
             price_text = f"{sym}{amt}"
 
@@ -309,7 +345,7 @@ async def fetch() -> list[RawEvent]:
             organiser=organiser or ORGANISER_BASE,
             circuit_raw=circuit,
             event_date=event_date,
-            booking_url=href,
+            booking_url=re.split(r"[?#]", href, maxsplit=1)[0],
             title=None,
             price_text=price_text,
             currency=currency,
