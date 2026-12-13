@@ -25,5 +25,6 @@ RUN mkdir -p /data
 
 EXPOSE 8766
 
-# Bind to 0.0.0.0 so the container is reachable
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8766"]
+# Bind to 0.0.0.0 so the container is reachable. No uvicorn request log: it kept full URLs (manage-link
+# tokens) in the container log; the host nginx access log (redacted) records every request.
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8766", "--no-access-log"]
