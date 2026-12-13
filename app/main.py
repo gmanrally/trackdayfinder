@@ -3,6 +3,8 @@ from __future__ import annotations
 import time
 import os
 import re
+import html as _html
+import secrets as _secrets
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
@@ -141,6 +143,16 @@ templates.env.globals["promo_every"] = _partner.PROMO_EVERY
 # a colspan copied between them is silently wrong.
 templates.env.globals["promo_colspan"] = 11
 
+# Pages opened by an emailed link or an admin key. They load no analytics
+# (_base.html), are never cached or indexed, and send no Referer onwards
+# (security review 2026-12-13, A3/A11).
+PRIVATE_PREFIXES = (
+    "/alerts/manage/", "/alerts/confirm/", "/alerts/unsubscribe/",
+    "/spaces/manage/", "/spaces/verify/", "/spaces/session/",
+    "/account/security/", "/2fa", "/admin/",
+)
+templates.env.globals["private_prefixes"] = PRIVATE_PREFIXES
+
 app = FastAPI(title="TrackdayFinder")
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 scheduler = AsyncIOScheduler()
@@ -173,6 +185,16 @@ _LINK_BOT_UA = re.compile(
     r"Applebot|bingbot|Googlebot.*Snippet|Mastodon|Bluesky|google-imageproxy)",
     re.I,
 )
+
+@app.middleware("http")
+async def private_page_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith(PRIVATE_PREFIXES):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
 
 @app.middleware("http")
 async def slim_for_link_bots(request: Request, call_next):
@@ -1445,12 +1467,38 @@ BUYER_COOKIE = "tdf_buyer"
 
 
 def _buyer_from_request(request: Request):
-    """Return the logged-in buyer (User) from their cookie, or None."""
-    token = request.cookies.get(BUYER_COOKIE)
-    if not token:
+    """The signed-in buyer from their signed cookie, or None. A cookie still
+    holding the old permanent token (set before 2026-12-13) signs nobody in."""
+    from . import links
+    uid = links.verify(request.cookies.get(BUYER_COOKIE) or "", ("buyer",))
+    if uid is None:
         return None
+    with db_session() as s:
+        return s.exec(select(User).where(User.id == uid)).first()
+
+
+def _user_from_link(token: str, purposes: tuple):
+    """(user, stale) for an emailed link. `user` comes from a valid signed
+    link of one of `purposes`. `stale` is True for an expired signed link or
+    an old permanent token (which only unsubscribes now): the caller shows the
+    "send me a fresh link" page instead of a bare 404."""
+    from . import links
     from .alerts import find_user_by_token
-    return find_user_by_token(token)
+    uid = links.verify(token, purposes)
+    if uid is not None:
+        with db_session() as s:
+            u = s.exec(select(User).where(User.id == uid)).first()
+        if u:
+            return u, False
+    if links.looks_signed(token) or find_user_by_token(token):
+        return None, True
+    return None, False
+
+
+def _link_expired(request: Request, what: str = "alerts"):
+    return templates.TemplateResponse(request, "alerts/expired.html", {
+        "what": what, "now_year": date.today().year,
+    }, status_code=410)
 
 
 @app.get("/privacy", response_class=HTMLResponse)
@@ -1470,12 +1518,16 @@ async def spaces_board(request: Request, circuit: Optional[str] = None):
     if circuit:
         active = [l for l in active if l.circuit == circuit]
     circuits = sorted({l.circuit for l in mkt.active_listings()})
+    from . import links
+    buyer = _buyer_from_request(request)
     return templates.TemplateResponse(request, "spaces/board.html", {
         "listings": active,
         "past": mkt.past_listings(),
         "circuits": circuits,
         "selected_circuit": circuit,
-        "buyer": _buyer_from_request(request),
+        "buyer": buyer,
+        "buyer_manage": links.manage_path(buyer.id, ttl=86400) if buyer else None,
+        "buyer_security": links.security_path(buyer.id) if buyer else None,
         "now_year": date.today().year,
     })
 
@@ -1580,28 +1632,46 @@ def _seller_challenge(request: Request, listing) -> Optional[str]:
     """If the seller has a TOTP-enabled account, their listing manage links
     get the same challenge as their other bearer links. Sellers without an
     account (never opted into alerts) are unchanged."""
+    from . import links
     from .twofa import needs_challenge
     with db_session() as s:
         u = s.exec(select(User).where(User.email == listing.seller_email)).first()
     if u and needs_challenge(request, u):
-        return f"/2fa?t={u.token}&next=/spaces/manage/{listing.manage_token}"
+        return links.twofa_path(u.id, request.url.path)
     return None
+
+
+def _listing_from_link(token: str):
+    """(listing, stale) for a seller's manage link - signed, valid until a
+    week after the event. The old permanent manage_token is stale now."""
+    from . import links
+    from .models import Listing
+    lid = links.verify(token, ("listing",))
+    with db_session() as s:
+        if lid is not None:
+            listing = s.exec(select(Listing).where(Listing.id == lid)).first()
+            if listing:
+                return listing, False
+        if links.looks_signed(token) or s.exec(
+                select(Listing).where(Listing.manage_token == token)).first():
+            return None, True
+    return None, False
 
 
 @app.get("/spaces/manage/{token}", response_class=HTMLResponse)
 async def spaces_manage(request: Request, token: str):
     """Seller self-manage page — mark sold / remove."""
     if not MARKETPLACE_ENABLED: raise HTTPException(status_code=404)
-    from .models import Listing
-    with db_session() as s:
-        listing = s.exec(select(Listing).where(Listing.manage_token == token)).first()
+    listing, stale = _listing_from_link(token)
     if not listing:
+        if stale:
+            return _link_expired(request, "listing")
         raise HTTPException(status_code=404, detail="Listing not found")
     challenge = _seller_challenge(request, listing)
     if challenge:
         return RedirectResponse(challenge, status_code=302)
     return templates.TemplateResponse(request, "spaces/manage.html", {
-        "listing": listing, "now_year": date.today().year,
+        "listing": listing, "link_token": token, "now_year": date.today().year,
     })
 
 
@@ -1609,20 +1679,20 @@ async def spaces_manage(request: Request, token: str):
 async def spaces_manage_post(request: Request, token: str):
     if not MARKETPLACE_ENABLED: raise HTTPException(status_code=404)
     from . import marketplace as mkt
-    from .models import Listing
-    with db_session() as s:
-        existing = s.exec(select(Listing).where(Listing.manage_token == token)).first()
+    existing, stale = _listing_from_link(token)
     if not existing:
+        if stale:
+            return _link_expired(request, "listing")
         raise HTTPException(status_code=404, detail="Listing not found")
     challenge = _seller_challenge(request, existing)
     if challenge:
         return RedirectResponse(challenge, status_code=302)
     form = await request.form()
-    listing = mkt.set_status(token, (form.get("status") or "").strip())
+    listing = mkt.set_status(existing.manage_token, (form.get("status") or "").strip())
     if not listing:
         raise HTTPException(status_code=404, detail="Listing not found")
     return templates.TemplateResponse(request, "spaces/manage.html", {
-        "listing": listing, "now_year": date.today().year, "saved": True,
+        "listing": listing, "link_token": token, "now_year": date.today().year, "saved": True,
     })
 
 
@@ -1700,12 +1770,14 @@ async def spaces_login_post(request: Request):
             "error": "Enter a valid email address.",
         }, status_code=400)
     user, _ = get_or_create_user(email)
-    link = f"{CANONICAL_HOST}/spaces/session/{user.token}"
+    from . import links
+    link = links.absolute(links.session_path(user.id))
     send_mail(email, "Your TrackdayFinder sign-in link", f"""
         <p>Click below to sign in and contact sellers on the spaces board:</p>
         <p><a href="{link}" style="background:#dc2626;color:#fff;padding:10px 18px;
            border-radius:6px;text-decoration:none;font-weight:600">Sign in</a></p>
-        <p style="color:#94a3b8;font-size:12px">If you didn't request this, ignore it.</p>
+        <p style="color:#94a3b8;font-size:12px">The link works for 24 hours.
+           If you didn't request this, ignore it.</p>
     """)
     return templates.TemplateResponse(request, "spaces/login.html", {
         "now_year": date.today().year, "sent": True, "email": email,
@@ -1717,16 +1789,18 @@ async def spaces_session(request: Request, token: str):
     """Consume the buyer magic link — set the cookie and go to the board."""
     if not MARKETPLACE_ENABLED: raise HTTPException(status_code=404)
     from starlette.responses import RedirectResponse
-    from .alerts import find_user_by_token
+    from . import links
     from .twofa import needs_challenge
-    user = find_user_by_token(token)
+    user, stale = _user_from_link(token, ("session",))
     if not user:
+        if stale:
+            return _link_expired(request, "spaces")
         raise HTTPException(status_code=404, detail="Invalid or expired link")
     if needs_challenge(request, user):
-        return RedirectResponse(f"/2fa?t={token}&next=/spaces/session/{token}", status_code=302)
+        return RedirectResponse(links.twofa_path(user.id, f"/spaces/session/{token}"), status_code=302)
     resp = RedirectResponse("/spaces", status_code=302)
     resp.set_cookie(
-        BUYER_COOKIE, token, max_age=60 * 60 * 24 * 90,
+        BUYER_COOKIE, links.sign("buyer", user.id), max_age=links.TTL["buyer"],
         httponly=True, samesite="lax", secure=True,
     )
     return resp
@@ -1821,22 +1895,32 @@ async def alerts_recover(request: Request):
     someone who deleted their alert emails. Responds identically whether the
     address exists or not (no account enumeration)."""
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
-    from .alerts import send_mail, CANONICAL_HOST
+    from . import links
+    from .alerts import send_mail
+    from .models import Listing
     form = await request.form()
     email = (form.get("email") or "").strip().lower()
     if "@" in email and "." in email:
         with db_session() as s:
             user = s.exec(select(User).where(User.email == email)).first()
+            listings = s.exec(select(Listing).where(
+                Listing.seller_email == email, Listing.status == "active",
+                Listing.event_date >= date.today())).all()
+        parts = []
         if user:
-            manage = f"{CANONICAL_HOST}/alerts/manage/{user.token}"
+            manage = links.absolute(links.manage_path(user.id, ttl=86400))
+            parts.append(f"""<p>Here's the link to manage your alerts (add or remove
+                circuits and organisers, or unsubscribe). It works for 24 hours:</p>
+                <p><a href="{manage}">Manage your alerts</a></p>""")
+        for l in listings:
+            lm = links.absolute(links.listing_path(l))
+            parts.append(f"""<p>Your listing: <strong>{_html.escape(l.circuit)}</strong> on
+                {l.event_date:%a %d %b %Y} - <a href="{lm}">mark it sold or remove it</a>.</p>""")
+        if parts:
             try:
-                send_mail(email, "Your TrackdayFinder alerts manage link", f"""
-                    <p>Here's the link to manage your alerts (add or remove
-                    circuits and organisers, or unsubscribe):</p>
-                    <p><a href="{manage}">{manage}</a></p>
+                send_mail(email, "Your TrackdayFinder links", "".join(parts) + """
                     <p style="font-size:12px;color:#94a3b8">If you didn't ask for
-                    this, you can ignore it.</p>
-                """)
+                    this, you can ignore it.</p>""")
             except Exception:
                 pass
     today = date.today()
@@ -1848,29 +1932,41 @@ async def alerts_recover(request: Request):
 @app.get("/alerts/confirm/{token}", response_class=HTMLResponse)
 async def alerts_confirm(request: Request, token: str):
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
+    from . import links
     from .alerts import find_user_by_token
-    user = find_user_by_token(token)
-    if not user:
+    user, stale = _user_from_link(token, ("confirm",))
+    show = user is not None
+    if user is None and not links.looks_signed(token):
+        # A confirmation email sent before 2026-12-13 carries the permanent
+        # token: it still confirms, but the page shows no address or links.
+        user = find_user_by_token(token)
+    if user is None:
+        if stale:
+            return _link_expired(request)
         raise HTTPException(status_code=404, detail="Invalid or expired link")
     with db_session() as s:
         u = s.exec(select(User).where(User.id == user.id)).first()
         u.confirmed = True
         s.commit()
     return templates.TemplateResponse(request, "alerts/confirmed.html", {
-        "user": user, "now_year": date.today().year,
+        "user": user if show else None,
+        "manage_link": links.manage_path(user.id) if show else None,
+        "now_year": date.today().year,
     })
 
 
 @app.get("/alerts/manage/{token}", response_class=HTMLResponse)
 async def alerts_manage(request: Request, token: str):
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
-    from .alerts import find_user_by_token
+    from . import links
     from .twofa import needs_challenge
-    user = find_user_by_token(token)
+    user, stale = _user_from_link(token, ("manage",))
     if not user:
+        if stale:
+            return _link_expired(request)
         raise HTTPException(status_code=404, detail="Invalid link")
     if needs_challenge(request, user):
-        return RedirectResponse(f"/2fa?t={token}&next=/alerts/manage/{token}", status_code=302)
+        return RedirectResponse(links.twofa_path(user.id, f"/alerts/manage/{token}"), status_code=302)
     with db_session() as s:
         watches = s.exec(select(Watch).where(Watch.user_id == user.id)).all()
         # Resolve event watches to readable titles
@@ -1882,6 +1978,7 @@ async def alerts_manage(request: Request, token: str):
                     event_titles[w.value] = f"{ev.event_date:%d %b %Y} · {ev.circuit} · {ev.organiser}"
     return templates.TemplateResponse(request, "alerts/manage.html", {
         "user": user, "watches": watches, "event_titles": event_titles,
+        "link_token": token, "security_link": links.security_path(user.id),
         "now_year": date.today().year,
     })
 
@@ -1889,23 +1986,31 @@ async def alerts_manage(request: Request, token: str):
 @app.post("/alerts/manage/{token}/remove/{watch_id}")
 async def alerts_remove_watch(request: Request, token: str, watch_id: int):
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
-    from .alerts import find_user_by_token, remove_watch
+    from . import links
+    from .alerts import remove_watch
     from .twofa import needs_challenge
     from starlette.responses import RedirectResponse
-    user = find_user_by_token(token)
+    user, stale = _user_from_link(token, ("manage",))
     if not user:
+        if stale:
+            return _link_expired(request)
         raise HTTPException(status_code=404)
     if needs_challenge(request, user):
-        return RedirectResponse(f"/2fa?t={token}&next=/alerts/manage/{token}", status_code=302)
+        return RedirectResponse(links.twofa_path(user.id, f"/alerts/manage/{token}"), status_code=302)
     remove_watch(watch_id, user.id)
     return RedirectResponse(f"/alerts/manage/{token}", status_code=303)
 
 
 @app.get("/alerts/unsubscribe/{token}", response_class=HTMLResponse)
 async def alerts_unsubscribe(request: Request, token: str):
+    """Unsubscribe. Takes the permanent token (every alert email ever sent
+    carries it, and PECR wants it to keep working) or the signed manage link
+    the manage page passes along. Shows nothing about the account."""
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
     from .alerts import find_user_by_token
-    user = find_user_by_token(token)
+    user, _stale = _user_from_link(token, ("manage",))
+    if not user:
+        user = find_user_by_token(token)
     if not user:
         raise HTTPException(status_code=404)
     with db_session() as s:
@@ -1930,11 +2035,21 @@ def _safe_next(nxt: str | None) -> str:
     return "/"
 
 
+def _twofa_user(t: str):
+    """The user a /2fa page is for: `t` is a 15-minute signed value, never
+    the permanent token."""
+    from . import links
+    uid = links.verify(t, ("2fa",))
+    if uid is None:
+        return None
+    with db_session() as s:
+        return s.exec(select(User).where(User.id == uid)).first()
+
+
 @app.get("/2fa", response_class=HTMLResponse)
 async def twofa_challenge(request: Request, t: str = "", next: str = "/"):
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
-    from .alerts import find_user_by_token
-    user = find_user_by_token(t)
+    user = _twofa_user(t)
     if not user or not user.totp_enabled:
         return RedirectResponse(_safe_next(next), status_code=302)
     return templates.TemplateResponse(request, "_2fa.html", {
@@ -1946,12 +2061,11 @@ async def twofa_challenge(request: Request, t: str = "", next: str = "/"):
 @app.post("/2fa", response_class=HTMLResponse)
 async def twofa_challenge_post(request: Request):
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
-    from .alerts import find_user_by_token
     from .twofa import totp_verify, challenge_cookie_value, CHALLENGE_COOKIE, CHALLENGE_TTL
     form = await request.form()
     t = (form.get("t") or "").strip()
     nxt = _safe_next(form.get("next"))
-    user = find_user_by_token(t)
+    user = _twofa_user(t)
     if not user or not user.totp_enabled:
         return RedirectResponse(nxt, status_code=302)
     if not totp_verify(user.totp_secret or "", form.get("code") or ""):
@@ -1970,14 +2084,16 @@ async def account_security(request: Request, token: str, done: str = ""):
     """Enable / disable the authenticator. Reached from alert emails' manage
     page and the signed-in spaces board."""
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
-    from .alerts import find_user_by_token
+    from . import links
     from .twofa import (needs_challenge, new_totp_secret, otpauth_uri,
                         qr_svg_data_uri)
-    user = find_user_by_token(token)
+    user, stale = _user_from_link(token, ("security",))
     if not user:
+        if stale:
+            return _link_expired(request)
         raise HTTPException(status_code=404)
     if needs_challenge(request, user):
-        return RedirectResponse(f"/2fa?t={token}&next=/account/security/{token}", status_code=302)
+        return RedirectResponse(links.twofa_path(user.id, f"/account/security/{token}"), status_code=302)
     qr = manual_key = None
     if not user.totp_enabled:
         if not user.totp_secret:
@@ -1991,7 +2107,7 @@ async def account_security(request: Request, token: str, done: str = ""):
         qr = qr_svg_data_uri(uri)
         manual_key = user.totp_secret
     return templates.TemplateResponse(request, "account/security.html", {
-        "user": user, "qr": qr, "manual_key": manual_key,
+        "user": user, "qr": qr, "manual_key": manual_key, "link_token": token,
         "done": done, "error": None, "now_year": date.today().year,
     })
 
@@ -1999,9 +2115,10 @@ async def account_security(request: Request, token: str, done: str = ""):
 @app.post("/account/security/{token}/enable", response_class=HTMLResponse)
 async def account_security_enable(request: Request, token: str):
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
-    from .alerts import find_user_by_token
     from .twofa import totp_verify, challenge_cookie_value, CHALLENGE_COOKIE, CHALLENGE_TTL
-    user = find_user_by_token(token)
+    user, stale = _user_from_link(token, ("security",))
+    if not user and stale:
+        return _link_expired(request)
     if not user or not user.totp_secret or user.totp_enabled:
         raise HTTPException(status_code=404)
     form = await request.form()
@@ -2009,7 +2126,7 @@ async def account_security_enable(request: Request, token: str):
         from .twofa import otpauth_uri, qr_svg_data_uri
         return templates.TemplateResponse(request, "account/security.html", {
             "user": user, "qr": qr_svg_data_uri(otpauth_uri(user.totp_secret, user.email)),
-            "manual_key": user.totp_secret, "done": "",
+            "manual_key": user.totp_secret, "done": "", "link_token": token,
             "error": "That code didn't match — scan again and enter the current code.",
             "now_year": date.today().year,
         }, status_code=400)
@@ -2026,15 +2143,16 @@ async def account_security_enable(request: Request, token: str):
 @app.post("/account/security/{token}/disable", response_class=HTMLResponse)
 async def account_security_disable(request: Request, token: str):
     if not ALERT_LINKS_ENABLED: raise HTTPException(status_code=404)
-    from .alerts import find_user_by_token
     from .twofa import totp_verify
-    user = find_user_by_token(token)
+    user, stale = _user_from_link(token, ("security",))
+    if not user and stale:
+        return _link_expired(request)
     if not user or not user.totp_enabled:
         raise HTTPException(status_code=404)
     form = await request.form()
     if not totp_verify(user.totp_secret or "", form.get("code") or ""):
         return templates.TemplateResponse(request, "account/security.html", {
-            "user": user, "qr": None, "manual_key": None, "done": "",
+            "user": user, "qr": None, "manual_key": None, "done": "", "link_token": token,
             "error": "That code didn't match.", "now_year": date.today().year,
         }, status_code=400)
     with db_session() as s:
@@ -2172,13 +2290,42 @@ async def click_through(request: Request, event_id: int):
     return RedirectResponse(target, status_code=302)
 
 
+ADMIN_COOKIE = "tdf_admin"
+
+
+def _admin_gate(request: Request, token: Optional[str]):
+    """None when this request may see an admin page, else the response to
+    send. A correct ?token= swaps itself for a signed 12-hour cookie and a
+    redirect to the same page without it, so the token sits in one request
+    line only and never in a page address that analytics or a Referer could
+    carry (security review 2026-12-13, A11). Unset ADMIN_TOKEN = 404."""
+    from urllib.parse import urlencode
+    from . import links
+    if not ADMIN_TOKEN:
+        raise HTTPException(status_code=404)
+    if token:
+        if not _secrets.compare_digest(token.encode(), ADMIN_TOKEN.encode()):
+            raise HTTPException(status_code=404)
+        rest = [(k, v) for k, v in request.query_params.multi_items() if k != "token"]
+        resp = RedirectResponse(request.url.path + ("?" + urlencode(rest) if rest else ""),
+                                status_code=303)
+        resp.set_cookie(ADMIN_COOKIE, links.admin_cookie(ADMIN_TOKEN),
+                        max_age=links.TTL["admin"], httponly=True, samesite="lax",
+                        secure=True, path="/admin")
+        return resp
+    if links.admin_cookie_ok(request.cookies.get(ADMIN_COOKIE) or "", ADMIN_TOKEN):
+        return None
+    raise HTTPException(status_code=404)
+
+
 @app.get("/admin/health", response_class=HTMLResponse)
 async def admin_health(request: Request, token: str = ""):
     """Per-source scrape health: last run, event counts, and a STALE flag when
     a source's latest run returned 0 while upcoming events still exist (the
     zero-events watchdog's persistent view). Gated like /admin/clicks."""
-    if not ADMIN_TOKEN or token != ADMIN_TOKEN:
-        raise HTTPException(status_code=404)
+    gate = _admin_gate(request, token)
+    if gate is not None:
+        return gate
     from .scrapers import SCRAPERS, ORGANISER_DISPLAY
     from .ingest import VIRTUAL_SOURCE_PARENT
     today = date.today()
@@ -2219,8 +2366,9 @@ async def admin_clicks(request: Request, token: Optional[str] = None,
     matching the ADMIN_TOKEN env var. Returns 404 when the env var is unset (so
     the route is invisible until you opt in) or when the token doesn't match."""
     from .models import Click
-    if not ADMIN_TOKEN or token != ADMIN_TOKEN:
-        raise HTTPException(status_code=404, detail="Not Found")
+    gate = _admin_gate(request, token)
+    if gate is not None:
+        return gate
     from collections import Counter
     from datetime import timedelta
     with db_session() as s:

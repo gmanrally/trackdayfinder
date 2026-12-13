@@ -600,9 +600,13 @@
     .cookie-btn { flex: 1; }
   }
 </style>
+{# Pages opened by an emailed link (and admin pages) carry a key in their address:
+   no analytics there at all, so the key never reaches Umami or Google
+   (security review 2026-12-13, A3). The list lives in main.py: PRIVATE_PREFIXES. #}
+{% set _private = request is defined and request and request.url.path.startswith(private_prefixes) %}
 {# Umami analytics — self-hosted, GDPR-friendly. Loaded only when both
    UMAMI_SRC + UMAMI_WEBSITE_ID env vars are set on the server. #}
-{% if umami_src and umami_website_id %}
+{% if umami_src and umami_website_id and not _private %}
 <script defer src="{{ umami_src }}" data-website-id="{{ umami_website_id }}"></script>
 {% endif %}
 
@@ -612,7 +616,7 @@
      (Umami above is cookieless and needs no consent.) -->
 <script>
 (function () {
-  var GA_ID = '{{ ga_measurement_id }}';
+  var GA_ID = '{{ "" if _private else ga_measurement_id }}';
   if (!GA_ID) return;
   var KEY = 'tdf-cookie-consent';            // 'granted' | 'denied'
   function store(v){ try { localStorage.setItem(KEY, v); } catch (e) {} }

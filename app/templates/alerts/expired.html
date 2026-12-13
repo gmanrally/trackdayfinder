@@ -1,0 +1,25 @@
+{% extends "_base.html" %}
+
+{% block title %}This link has expired — TrackdayFinder.co.uk{% endblock %}
+
+{% block content %}
+<article class="page">
+  <div style="background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:26px 30px;box-shadow:var(--shadow-sm);max-width:560px">
+    <h1 style="margin-top:0">This link has expired</h1>
+    {% if what == "spaces" %}
+    <p class="lede" style="font-size:15px">Sign-in links work for 24 hours. Ask for a fresh one and you'll be signed in straight away.</p>
+    <p><a class="book-btn" href="/spaces/login">Send me a sign-in link</a></p>
+    {% else %}
+    <p class="lede" style="font-size:15px">For your security, links that open your
+      {% if what == "listing" %}listing{% else %}alerts{% endif %} now expire.
+      Enter your email address and we'll send you a fresh one.</p>
+    <form method="post" action="/alerts/recover" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+      <input type="email" name="email" required placeholder="you@example.com" autocomplete="email"
+             style="flex:1 1 220px;padding:10px 12px;border:1px solid var(--line-2);border-radius:6px;font:15px 'Inter',system-ui,sans-serif">
+      <button type="submit" class="book-btn" style="border:0;cursor:pointer;padding:10px 20px;font-size:14px">Send a fresh link</button>
+    </form>
+    <p style="margin-top:16px;font-size:13px;color:var(--muted)">Unsubscribe links in our emails keep working without this.</p>
+    {% endif %}
+  </div>
+</article>
+{% endblock %}

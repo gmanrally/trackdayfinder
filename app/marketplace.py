@@ -14,6 +14,7 @@ from typing import Optional
 from sqlmodel import select
 
 from .models import Listing, Event, session as db_session
+from . import links
 from .alerts import (send_mail, make_token, CANONICAL_HOST,
                      get_or_create_user, add_watch, set_confirmed)
 
@@ -85,6 +86,12 @@ def verify_listing(token: str) -> Optional[Listing]:
         listing = s.exec(select(Listing).where(Listing.verify_token == token)).first()
         if not listing:
             return None
+        if listing.status != "pending":
+            # Already published (or sold/removed): a second click changes
+            # nothing and re-sends nothing. Before 2026-12-13 every click
+            # re-notified watchers and re-sent the manage link, and the page
+            # showed it, so a leaked verify link opened the listing's controls.
+            return listing
         if listing.status == "pending":
             listing.status = "active"
             listing.verified_at = datetime.utcnow()
@@ -111,14 +118,14 @@ def verify_listing(token: str) -> Optional[Listing]:
 
 
 def _send_live_email(listing: Listing) -> None:
-    manage = f"{CANONICAL_HOST}/spaces/manage/{listing.manage_token}"
+    manage = links.absolute(links.listing_path(listing))  # signed, until a week after the event
     alerts_line = ""
     if listing.alerts_opt_in:
         # They opted into circuit alerts on the form — give them their manage
         # link now rather than making them wait for the first alert email.
         try:
             u, _ = get_or_create_user(listing.seller_email)
-            alerts_url = f"{CANONICAL_HOST}/alerts/manage/{u.token}"
+            alerts_url = links.absolute(links.manage_path(u.id))
             alerts_line = (
                 f'<p style="font-size:12px;color:#64748b">You also opted into '
                 f'{listing.circuit} alerts — manage them any time:<br>'
@@ -287,8 +294,8 @@ def _notify_watchers(listing: Listing) -> None:
     board = f"{CANONICAL_HOST}/spaces"
     price = f"£{listing.asking_price_gbp:.0f}" if listing.asking_price_gbp else "—"
     for u in users:
-        manage = f"{CANONICAL_HOST}/alerts/manage/{u.token}"
-        unsub = f"{CANONICAL_HOST}/alerts/unsubscribe/{u.token}"
+        manage = links.absolute(links.manage_path(u.id))
+        unsub = f"{CANONICAL_HOST}/alerts/unsubscribe/{u.token}"   # permanent: unsubscribe only
         html = f"""
         <p>A trackday space just came up at a circuit you're watching:</p>
         <p><strong>{listing.circuit}</strong> — {listing.event_date:%a %d %b %Y}<br>

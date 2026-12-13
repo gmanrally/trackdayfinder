@@ -20,7 +20,7 @@
           {{ w.value }}
         {%- endif -%}
       </span>
-      <form method="post" action="/alerts/manage/{{ user.token }}/remove/{{ w.id }}" style="margin:0">
+      <form method="post" action="/alerts/manage/{{ link_token }}/remove/{{ w.id }}" style="margin:0">
         <button type="submit" style="background:none;border:0;color:var(--accent);cursor:pointer;font-size:13px">Remove</button>
       </form>
     </li>
@@ -37,9 +37,9 @@
   <p style="font-size:13px;color:var(--muted)">
     {% if user.totp_enabled %}Authenticator app is <strong style="color:#0f766e">on</strong> for this account.
     {% else %}Add an authenticator app so your emailed links need a code too.{% endif %}
-    <a href="/account/security/{{ user.token }}">Manage →</a></p>
+    <a href="{{ security_link }}">Manage →</a></p>
 
   <h2 style="margin-top:28px">Stop receiving alerts</h2>
-  <p><a href="/alerts/unsubscribe/{{ user.token }}" style="color:var(--muted)">Unsubscribe and remove all watches →</a></p>
+  <p><a href="/alerts/unsubscribe/{{ link_token }}" style="color:var(--muted)">Unsubscribe and remove all watches →</a></p>
 </article>
 {% endblock %}

@@ -22,7 +22,7 @@
     <p><strong style="color:#047857">Authenticator app is on.</strong> Your emailed sign-in
       and manage links ask for a 6-digit code before they work.</p>
     <h2 style="font-size:15px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:24px 0 10px">Turn off</h2>
-    <form method="post" action="/account/security/{{ user.token }}/disable" style="display:flex;gap:8px;flex-wrap:wrap">
+    <form method="post" action="/account/security/{{ link_token }}/disable" style="display:flex;gap:8px;flex-wrap:wrap">
       <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"
              required placeholder="Current code"
              style="flex:1 1 140px;padding:9px 11px;border:1px solid var(--line-2);border-radius:6px;font:14px 'Inter',system-ui,sans-serif">
@@ -37,7 +37,7 @@
     {% endif %}
     <p style="font-size:13px;color:var(--muted)">Can't scan? Enter this key manually:
       <code style="background:#f1f5f9;padding:2px 8px;border-radius:4px;font-size:13px;word-break:break-all">{{ manual_key }}</code></p>
-    <form method="post" action="/account/security/{{ user.token }}/enable" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+    <form method="post" action="/account/security/{{ link_token }}/enable" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
       <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"
              required placeholder="Code from the app"
              style="flex:1 1 160px;padding:9px 11px;border:1px solid var(--line-2);border-radius:6px;font:14px 'Inter',system-ui,sans-serif">

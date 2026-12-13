@@ -298,8 +298,9 @@ def compose_digest(user: User, changes: dict) -> Optional[tuple[str, str]]:
         body_parts.append("<ul style='padding-left:18px'>")
         body_parts.extend(_event_row_html(e) for e in events[:20])
         body_parts.append("</ul>")
-    manage = f"{CANONICAL_HOST}/alerts/manage/{user.token}"
-    unsub = f"{CANONICAL_HOST}/alerts/unsubscribe/{user.token}"
+    from . import links
+    manage = links.absolute(links.manage_path(user.id))    # signed, 7 days
+    unsub = f"{CANONICAL_HOST}/alerts/unsubscribe/{user.token}"   # permanent: unsubscribe only
     body_parts.append(
         f"<hr style='margin-top:24px;border:0;border-top:1px solid #e2e8f0'>"
         f"<p style='font-size:12px;color:#64748b'>"
@@ -369,8 +370,9 @@ def run_digests(kinds: Optional[set] = None) -> int:
 # ============ confirmation email ============
 
 def send_confirmation(user: User, watches_summary: str) -> None:
-    confirm = f"{CANONICAL_HOST}/alerts/confirm/{user.token}"
-    manage  = f"{CANONICAL_HOST}/alerts/manage/{user.token}"
+    from . import links
+    confirm = links.absolute(links.confirm_path(user.id))  # signed, 7 days
+    manage  = links.absolute(links.manage_path(user.id))
     html = f"""
     <p>Hi,</p>
     <p>You asked TrackdayFinder.co.uk to alert you about:</p>
