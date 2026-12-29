@@ -13,11 +13,13 @@ The data-share-title attribute on share buttons holds full date as DD-MM-YYYY.
 """
 from __future__ import annotations
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
 from selectolax.parser import Node
 from ._base import RawEvent, get_html_js
+from ..normalise import canonical_circuit
+from ..circuit_countries import CIRCUIT_COUNTRY
 
 SOURCE_SLUG = "opentrack"
 ORGANISER = "OpenTrack"
@@ -27,6 +29,10 @@ DEBUG_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "debug"
 SHARE_DATE_RE = re.compile(r"(\d{1,2})-(\d{1,2})-(\d{4})")
 PRICE_RE = re.compile(r"([\d,]+(?:\.\d+)?)")
 EVENT_ID_RE = re.compile(r"event_row_(\d+)")
+# td.date of a two-day event: 'Thu 17th - Fri 18th'. It is one row, listed
+# on its first day.
+RANGE_RE = re.compile(r"(\d{1,2})(?:st|nd|rd|th)?\s*-\s*[A-Za-z]{3,9}\s+(\d{1,2})(?:st|nd|rd|th)?")
+HOME_COUNTRIES = {"United Kingdom", "Ireland"}
 
 
 async def fetch() -> list[RawEvent]:
@@ -75,6 +81,20 @@ def _parse(row: Node) -> Optional[RawEvent]:
                 break
     circuit = raw_lead or circuit_td.text(strip=True).split("Important")[0].strip()
 
+    # Last day of a multi-day event, from the day numbers either side of the
+    # dash (the second may fall in the next month).
+    end_date = None
+    date_td = row.css_first("td.date")
+    rm = RANGE_RE.search(date_td.text(separator=" ", strip=True)) if date_td else None
+    if rm and int(rm.group(1)) == event_date.day:
+        for extra in range(1, 7):
+            if (event_date + timedelta(days=extra)).day == int(rm.group(2)):
+                end_date = event_date + timedelta(days=extra)
+                break
+    # OpenTrack also runs days abroad (Spa, Zandvoort, Red Bull Ring ...).
+    country = CIRCUIT_COUNTRY.get(canonical_circuit(circuit))
+    region = "EU" if country and country not in HOME_COUNTRIES else "UK"
+
     dayeve_attr = (row.attributes.get("data-filter-day-eve") or "").lower()
     session = "evening" if dayeve_attr == "e" else "day"
     dayeve_td = row.css_first("td.dayeve")
@@ -103,4 +123,5 @@ def _parse(row: Node) -> Optional[RawEvent]:
         title=title, price_text=price_text, noise_text=noise_text,
         sold_out=sold_out, spaces_left=spaces_left, stock_status=stock_status,
         session=session, external_id=event_id,
+        region=region, end_date=end_date,
     )

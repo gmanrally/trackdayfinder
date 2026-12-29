@@ -69,6 +69,10 @@ CIRCUIT_ALIASES = {
     # carried its own alias for this, which left the name un-normalised for
     # every other source.
     "mirecourt": "Mirecourt",
+    # Spellings the December 2026 direct sources use.
+    "red bull ring f1": "Red Bull Ring",
+    "sevilla circuit": "Sevilla",
+    "circuito de sevilla": "Sevilla",
 }
 
 
