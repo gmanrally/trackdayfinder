@@ -19,10 +19,12 @@ In it, a radio group labelled "Choisissez votre date" lists the days
 and on the coaching page each date group is tied by a display rule to one
 value of the "Votre circuit" picker.
 
-Kept: the Trackday Prestige days. Dropped: the /coaching/ days (one-to-one
-tuition with an instructor, like the other coaching products this site
-leaves out), the "stage de pilotage" courses and the "baptême" rides (the
-school's cars), and the "Bon cadeau" gift voucher choice in the date lists.
+Kept: the Trackday Prestige days. Not read here: the /coaching/ days
+(one-to-one tuition in your own car), which my_driving_experience_coaching.py
+has read since the owner ruled on 29 December 2026 that courses in your own
+car are listed. Dropped: the "stage de pilotage" courses and the "baptême"
+rides (the school's cars), and the "Bon cadeau" gift voucher choice in the
+date lists.
 
 One request a run. Written December 2026 when Europa Trackdays began
 refusing our scraper.
