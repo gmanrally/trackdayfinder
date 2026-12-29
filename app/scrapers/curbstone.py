@@ -46,6 +46,18 @@ SERIES_TO_CIRCUIT = {
     "HOCKENHEIM":        "Hockenheim",
     "BARCELONA":         "Barcelona-Catalunya",
     "RED BULL RING":     "Red Bull Ring",
+    "REDBULLRING":       "Red Bull Ring",
+    "NORDSCHLEIFE NLS-24H": "Nürburgring (Nordschleife)",
+    "PORTIMAO":          "Portimão",
+    "VALENCIA":          "Valencia (Ricardo Tormo)",
+    "MISANO":            "Misano",
+    "IMOLA":             "Imola",
+    "HUNGARORING":       "Hungaroring",
+    "ZANDVOORT":         "Zandvoort",
+    "MUGELLO":           "Mugello",
+    "ZOLDER":            "Zolder",
+    # Dubai, Yas Marina and the Curbstone ICE trips are left out on purpose:
+    # outside Europe, or ice driving and not a circuit day.
     # Multi-circuit tours / non-track events — skipped in _parse_card.
 }
 SKIP_SERIES = {"MOTOR VALLEY TOUR", "WATCH VALLEY TOUR", "ZOUTE GT TOUR BY CURBSTONE",
