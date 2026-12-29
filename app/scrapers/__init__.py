@@ -7,6 +7,8 @@ from . import (
     trackday_solutions, curbstone, lotus_on_track, df_trackdays, skylimit, europa,
     three_sisters, castle_combe, paddock_gt, ventrax, ollies_secret,
     trackdays_ie, open_pitlane, no_track_limits, drive_academie,
+    circuit_bresse, rsz, ledenon, croix_en_ternois, oschersleben,
+    circuits_lfg, circuit_zolder, varano, creventic, gp_elite,
 )
 
 SCRAPERS = {
@@ -44,6 +46,17 @@ SCRAPERS = {
     "open_pitlane": open_pitlane,
     "no_track_limits": no_track_limits,
     "drive_academie": drive_academie,
+    # Direct sources for days that used to arrive through Europa Trackdays.
+    "circuit_bresse": circuit_bresse,
+    "rsz": rsz,
+    "ledenon": ledenon,
+    "croix_en_ternois": croix_en_ternois,
+    "oschersleben": oschersleben,
+    "circuits_lfg": circuits_lfg,
+    "circuit_zolder": circuit_zolder,
+    "varano": varano,
+    "creventic": creventic,
+    "gp_elite": gp_elite,
 }
 
 # Display names — for the UI Source filter dropdown and the events table.
@@ -84,6 +97,16 @@ ORGANISER_DISPLAY = {
     "open_pitlane": "Open Pitlane Events",
     "no_track_limits": "No Track Limits",
     "drive_academie": "Drive Académie",
+    "circuit_bresse": "Circuit de Bresse",
+    "rsz": "RSZ Autosport",
+    "ledenon": "Circuit de Lédenon",
+    "croix_en_ternois": "Circuit de Croix-en-Ternois",
+    "oschersleben": "Motorsport Arena Oschersleben",
+    "circuits_lfg": "Circuits LFG (La Ferté Gaucher)",
+    "circuit_zolder": "Circuit Zolder",
+    "varano": "Autodromo di Varano",
+    "creventic": "Creventic CR Track Days",
+    "gp_elite": "GP Elite",
 }
 
 # Region grouping for the dropdown (UK first, EU after).
@@ -115,4 +138,14 @@ SOURCE_REGION = {
     "open_pitlane": "EU",
     "no_track_limits": "UK",
     "drive_academie": "EU",
+    "circuit_bresse": "EU",
+    "rsz": "EU",
+    "ledenon": "EU",
+    "croix_en_ternois": "EU",
+    "oschersleben": "EU",
+    "circuits_lfg": "EU",
+    "circuit_zolder": "EU",
+    "varano": "EU",
+    "creventic": "EU",
+    "gp_elite": "EU",
 }

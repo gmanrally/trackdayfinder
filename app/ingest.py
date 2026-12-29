@@ -95,6 +95,75 @@ def _delta_prune(source: str, run_start: datetime) -> int:
     return n
 
 
+# Sources that only fill gaps: a row of theirs stands until a direct source
+# lists the same day, then gives way to it.
+GAP_FILLER_SOURCES = {"europa"}
+_ORG_STOP = {"circuit", "circuits", "de", "du", "la", "le", "les", "des", "di", "et", "the",
+             "of", "and", "trackday", "trackdays", "track", "events", "event", "day", "days",
+             "club", "racing", "motorsport", "autodromo", "arena", "team"}
+
+
+def _org_flat(name: str | None) -> str:
+    return "".join(ch for ch in (name or "").lower() if ch.isalnum())
+
+
+def _same_organiser(a: str | None, b: str | None) -> bool:
+    """The europa scraper's own organiser test, so a row it would have
+    skipped as covered is the row that gives way here: equal or contained
+    once flattened ('DFTrackdays' / 'DF Trackdays'), or sharing a
+    meaningful word."""
+    fa, fb = _org_flat(a), _org_flat(b)
+    if not fa or not fb:
+        return False
+    if fa == fb or (len(fa) >= 5 and len(fb) >= 5 and (fa in fb or fb in fa)):
+        return True
+    ta = {w for w in "".join(c if c.isalnum() else " " for c in (a or "").lower()).split()
+          if len(w) >= 4 and w not in _ORG_STOP}
+    tb = {w for w in "".join(c if c.isalnum() else " " for c in (b or "").lower()).split()
+          if len(w) >= 4 and w not in _ORG_STOP}
+    return bool(ta & tb)
+
+
+def _yield_gap_fillers(source: str) -> int:
+    """Remove gap-filler rows that `source` now lists itself: same date, same
+    circuit, same organiser. Returns the number removed.
+
+    The europa scraper does this from its own side on every run, by not
+    re-emitting a day some other source already has. Since 19 December 2026
+    Europa has refused our scraper, so it cannot run, and each day a new
+    direct source picked up would have shown twice for as long as the held
+    Europa row lasted. A watch on the old row moves to the row that replaces
+    it."""
+    if source in GAP_FILLER_SOURCES:
+        return 0
+    from .models import Watch
+    today = _date.today()
+    removed = 0
+    with session() as s:
+        direct = s.exec(select(Event).where(Event.source == source,
+                                            Event.event_date >= today)).all()
+        if not direct:
+            return 0
+        by_day: dict[tuple, list[Event]] = {}
+        for e in direct:
+            by_day.setdefault((e.event_date, e.circuit), []).append(e)
+        held = s.exec(select(Event).where(Event.source.in_(GAP_FILLER_SOURCES),
+                                          Event.event_date >= today)).all()
+        for g in held:
+            match = next((d for d in by_day.get((g.event_date, g.circuit), [])
+                          if _same_organiser(g.organiser, d.organiser)), None)
+            if match is None:
+                continue
+            for w in s.exec(select(Watch).where(Watch.kind == "event",
+                                                Watch.value == str(g.id))).all():
+                w.value = str(match.id)
+                s.add(w)
+            s.delete(g)
+            removed += 1
+        s.commit()
+    return removed
+
+
 def _infer_session(session: str | None, title: str | None, notes: str | None) -> str | None:
     """If the scraper said 'day' (or nothing) but the title/notes suggest
     a partial-day session, refine it. Trust an explicit non-'day' value."""
@@ -215,6 +284,9 @@ async def run_one(slug: str) -> tuple[int, str | None]:
         # that wants three events.
         for ev_src in (emitted_sources or {slug}):
             _prune_stale(ev_src)
+        # A day this source lists itself no longer needs its gap-filler copy.
+        for ev_src in emitted_sources:
+            _yield_gap_fillers(ev_src)
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
         run.error = err

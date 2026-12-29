@@ -88,6 +88,11 @@ CIRCUIT_COORDS: dict[str, tuple[float, float]] = {
     "Lédenon":                         (43.9000,  4.5036),
     "Pôle Mécanique Alès Cévennes":    (44.1167,  4.0667),
     "Bresse":                          (46.5000,  5.2667),
+    # Added with the direct sources that replaced Europa Trackdays (Dec 2026).
+    "La Ferté Gaucher":                (48.7558,  3.2767),
+    "Varano":                          (44.6810, 10.0210),
+    "Pergusa":                         (37.5150, 14.3050),
+    "RDW Lelystad":                    (52.4655,  5.5060),
     "Circuit de Bresse":               (46.5000,  5.2667),
     "Circuit Bugatti (Le Mans)":       (47.9569,  0.2078),
     "Lausitzring":                     (51.5345, 13.9244),
