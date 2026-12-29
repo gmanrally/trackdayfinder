@@ -128,9 +128,18 @@ def _same_organiser(a: str | None, b: str | None) -> bool:
     return bool(ta & tb)
 
 
-def _yield_gap_fillers(source: str) -> int:
+# An event listed once but running longer than this is taken for a misread
+# date range, and only its first day counts.
+MAX_MULTI_DAY_SPAN = 6
+
+
+def _yield_gap_fillers(source: str, multi_day: dict[int, _date] | None = None) -> int:
     """Remove gap-filler rows that `source` now lists itself: same date, same
     circuit, same organiser. Returns the number removed.
+
+    `multi_day` maps an event id of this run to its last day, for events the
+    source lists once on their first day. Europa listed every day of those,
+    so its row for the second day gives way to the same event.
 
     The europa scraper does this from its own side on every run, by not
     re-emitting a day some other source already has. Since 19 December 2026
@@ -151,6 +160,11 @@ def _yield_gap_fillers(source: str) -> int:
         by_day: dict[tuple, list[Event]] = {}
         for e in direct:
             by_day.setdefault((e.event_date, e.circuit), []).append(e)
+            last = (multi_day or {}).get(e.id)
+            if last and 0 < (last - e.event_date).days <= MAX_MULTI_DAY_SPAN:
+                for extra in range(1, (last - e.event_date).days + 1):
+                    by_day.setdefault((e.event_date + timedelta(days=extra), e.circuit),
+                                      []).append(e)
         held = s.exec(select(Event).where(Event.source.in_(GAP_FILLER_SOURCES),
                                           Event.event_date >= today)).all()
         for g in held:
@@ -204,6 +218,7 @@ async def run_one(slug: str) -> tuple[int, str | None]:
         # nurburgring_tf split out from rsr_nurburg) get pruned too.
         run_start = datetime.utcnow()
         emitted_sources: set[str] = set()
+        multi_day: dict[int, _date] = {}
         raws = await module.fetch()
         with session() as s:
             for raw in raws:
@@ -256,6 +271,8 @@ async def run_one(slug: str) -> tuple[int, str | None]:
                 ev.last_seen = datetime.utcnow()
                 s.add(ev)
                 s.flush()  # ensure ev.id available for snapshot
+                if raw.end_date and raw.end_date > raw.event_date:
+                    multi_day[ev.id] = raw.end_date
                 # Capture snapshot only when something changed (or first sight).
                 curr = (ev.price_gbp, ev.spaces_left, ev.sold_out)
                 if prev != curr:
@@ -292,7 +309,7 @@ async def run_one(slug: str) -> tuple[int, str | None]:
             _prune_stale(ev_src)
         # A day this source lists itself no longer needs its gap-filler copy.
         for ev_src in emitted_sources:
-            _yield_gap_fillers(ev_src)
+            _yield_gap_fillers(ev_src, multi_day)
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
         run.error = err

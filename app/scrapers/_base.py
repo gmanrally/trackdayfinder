@@ -32,6 +32,10 @@ class RawEvent:
     currency: str = "GBP"               # ISO of price_text (GBP / EUR)
     is_package: bool = False            # bundles travel/accommodation
     region: str = "UK"                  # "UK" or "EU"
+    # Last day of an event that runs over several days but is listed once,
+    # on its first day. Not stored: ingest uses it so that a gap-filler row
+    # for the second day gives way too.
+    end_date: Optional[date] = None
 
 
 # A 429 is the one HTTP status that is not a refusal. A 403 means "not you,

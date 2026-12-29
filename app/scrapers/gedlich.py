@@ -172,4 +172,5 @@ def _parse(card: Node) -> Optional[RawEvent]:
         stock_status="Sold Out" if sold_out else None,
         notes=notes,
         session="day", external_id=sku,
+        end_date=end if end > start else None,
     )

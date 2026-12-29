@@ -63,9 +63,21 @@ SERIES_TO_CIRCUIT = {
 SKIP_SERIES = {"MOTOR VALLEY TOUR", "WATCH VALLEY TOUR", "ZOUTE GT TOUR BY CURBSTONE",
                "CAR HANDLING TRAINING"}
 
+# 'D MONTH YYYY', 'D-D MONTH YYYY' or, across a month end,
+# 'D MONTH - D MONTH YYYY'. The last form used to be read from its second
+# half only, which filed a 31 March - 1 April event under 1 April.
 DATE_RE = re.compile(
-    r"(\d{1,2})(?:\s*-\s*\d{1,2})?\s+([A-Za-z]+)\s+(\d{4})"
+    r"(\d{1,2})(?:\s+([A-Za-z]+))?(?:\s*-\s*(\d{1,2}))?\s+([A-Za-z]+)\s+(\d{4})"
 )
+
+
+def _day(day: str, month_s: str, year_s: str) -> Optional[date]:
+    for fmt, mon in (("%d %B %Y", month_s), ("%d %b %Y", month_s[:3])):
+        try:
+            return datetime.strptime(f"{day} {mon} {year_s}", fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 async def fetch() -> list[RawEvent]:
@@ -117,15 +129,18 @@ def _build_event(raw_title: str, href: str, sku: str, page_html: str) -> Optiona
     dm = DATE_RE.search(date_part)
     if not dm:
         return None
-    day, month_s, year_s = dm.group(1), dm.group(2), dm.group(3)
-    try:
-        event_date = datetime.strptime(f"{day} {month_s} {year_s}", "%d %B %Y").date()
-    except ValueError:
-        try:
-            event_date = datetime.strptime(f"{day} {month_s[:3]} {year_s}", "%d %b %Y").date()
-        except ValueError:
-            return None
-    if event_date < date.today():
+    day, first_month, last_day, month_s, year_s = dm.groups()
+    # One event over several days is listed once, on its first day.
+    end_date = _day(last_day, month_s, year_s) if last_day else None
+    event_date = _day(day, first_month or month_s, year_s)
+    if event_date and end_date and event_date > end_date:
+        # 'D DECEMBER - D JANUARY YYYY': the year belongs to the last day.
+        event_date = _day(day, first_month or month_s, str(int(year_s) - 1))
+    if not event_date:
+        return None
+    if end_date is not None and end_date <= event_date:
+        end_date = None
+    if (end_date or event_date) < date.today():
         return None
 
     # Sold-out + noise: scan the slice of page HTML between this card's
@@ -158,4 +173,5 @@ def _build_event(raw_title: str, href: str, sku: str, page_html: str) -> Optiona
         session=("am_pm" if is_2h else "day"),
         external_id=sku,
         region="EU",
+        end_date=end_date,
     )
