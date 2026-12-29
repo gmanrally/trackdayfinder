@@ -87,6 +87,12 @@ def _parse_row(tr: Node, year: int, month_hint: int) -> Optional[RawEvent]:
     event_date = _parse_date(dt_text, year, month_hint)
     if not event_date:
         return None
+    # A two-day event shows "Mon 12 - Tue 13 Jul". It is listed once, on its
+    # FIRST day, with the last day carried so a held row for day two gives way.
+    end_date = None
+    span = _parse_range(dt_text, year, month_hint)
+    if span:
+        event_date, end_date = span
 
     noise_td = tr.css_first('td[data-title="Noise Limit"]')
     noise_text = noise_td.text(separator=" ", strip=True) if noise_td else None
@@ -118,8 +124,46 @@ def _parse_row(tr: Node, year: int, month_hint: int) -> Optional[RawEvent]:
         circuit_raw=circuit_raw, event_date=event_date, booking_url=href or LISTING_URL,
         title=title, price_text=price_text, noise_text=noise_text,
         sold_out=sold_out, spaces_left=spaces_left, stock_status=stock_status,
-        session="day", external_id=sku,
+        session="day", external_id=sku, end_date=end_date,
     )
+
+
+RANGE_RE = re.compile(
+    r"(\d{1,2})(?:\s+([A-Za-z]{3,9}))?\s*-\s*(?:[A-Za-z]{3,9}\s+)?(\d{1,2})\s+([A-Za-z]{3,9})"
+)
+
+
+def _month(name: str) -> Optional[int]:
+    try:
+        return datetime.strptime(name[:3], "%b").month
+    except ValueError:
+        return None
+
+
+def _parse_range(text: str, year: int, month_hint: int) -> Optional[tuple[date, date]]:
+    """'Mon 12 - Tue 13 Jul' or 'Mon 31 May - Tue 01 Jun' -> (first day, last day)."""
+    m = RANGE_RE.search(text)
+    if not m:
+        return None
+    d1, mon1, d2, mon2 = m.groups()
+    end_month = _month(mon2)
+    start_month = _month(mon1) if mon1 else end_month
+    if not end_month or not start_month:
+        return None
+    try:
+        start = date(year, start_month, int(d1))
+        end = date(year, end_month, int(d2))
+    except ValueError:
+        return None
+    if start > end:
+        # the range crosses New Year: the month header says which side `year` is
+        if month_hint == start_month:
+            end = end.replace(year=year + 1)
+        else:
+            start = start.replace(year=year - 1)
+    if end <= start or (end - start).days > 6:
+        return None
+    return start, end
 
 
 def _parse_date(text: str, year: int, month_hint: int) -> Optional[date]:
