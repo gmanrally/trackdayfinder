@@ -125,6 +125,7 @@ CIRCUIT_COUNTRY: dict[str, str] = {
     "Kini Motorpark":               "Spain",
     "Sevilla":                      "Spain",
     "Muhr":                         "Austria",
+    "Zernez":                       "Switzerland",
     "Wachauring":                   "Austria",
     "Sosnova":                      "Czech Republic",
     "Magione":                      "Italy",

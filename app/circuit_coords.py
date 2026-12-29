@@ -119,6 +119,7 @@ CIRCUIT_COORDS: dict[str, tuple[float, float]] = {
     "Calafat":                         (40.9340,   0.8410),
     "Kini Motorpark":                  (41.5930,   1.7030),
     "Muhr":                            (47.0990,  13.4970),
+    "Zernez":                          (46.6990,  10.0930),   # Zernez, Graubünden (town accuracy)
     "Wachauring":                      (48.2130,  15.3240),
     "Sosnova":                         (50.6570,  14.5340),
     "Magione":                         (43.1330,  12.2390),
