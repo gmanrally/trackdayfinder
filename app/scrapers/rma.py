@@ -55,7 +55,17 @@ async def fetch() -> list[RawEvent]:
         ev = _parse_row(node, current_year, current_month)
         if ev:
             out.append(ev)
-    return out
+    return _drop_split_packages(out)
+
+
+def _drop_split_packages(events: list[RawEvent]) -> list[RawEvent]:
+    """'Spa Francorchamps & Zolder - (Both Days)' is one ticket for two circuits.
+    Each day is also listed on its own, at its own circuit, so the combined row
+    would only put one of the circuits on the wrong day. Kept if a day is missing."""
+    singles = {e.event_date for e in events if not e.end_date}
+    return [e for e in events
+            if not (e.end_date and " & " in e.circuit_raw
+                    and e.event_date in singles and e.end_date in singles)]
 
 
 def _parse_row(tr: Node, year: int, month_hint: int) -> Optional[RawEvent]:
