@@ -72,6 +72,13 @@ KNOWN_DIRECT_ORGANISERS: list[set[str]] = [
     {"three", "sisters"},
     {"castle", "combe"},
     {"motorsport", "events"},        # MSEvents
+    # Read direct since December 2026, and spelled or sited here in a way
+    # the same-day test below does not catch ("Schnelle Schwaben",
+    # "Racetrack4you", "Hockenheimring").
+    {"schnelle", "schwaben"}, {"schnelleschwaben"},
+    {"racetrack4you"}, {"racetrack", "4", "you"},
+    {"fredy", "barth"},
+    {"sports", "promotion"},
 ]
 
 
