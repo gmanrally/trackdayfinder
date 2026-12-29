@@ -17,11 +17,12 @@ own page: one extra request per track day, a handful a year.
 Dropped: "Track Experience …", a drive in one of their race cars or GTs with
 an instructor (supplied car).
 
-Dropped unless KEEP_TRAINING is switched on: "Training Experience", a car
-control course in your own car (emergency braking, avoidance, slides) on a
-watered private airfield near Reims. It is own-car driving but it is a course
-of exercises, not lapping, and the site does not name the airfield; Europa
-Trackdays listed these days under Juvincourt.
+Kept since the owner's ruling of 29 December 2026 that courses in your own
+car are listed (KEEP_TRAINING): "Training Experience", a car control course in
+your own car (emergency braking, avoidance, slides) on a watered private
+airfield near Reims. It is a course of exercises, not lapping, and the site
+does not name the airfield; Europa Trackdays listed these days under
+Juvincourt, and so do we.
 
 Written December 2026 when Europa Trackdays began refusing our scraper.
 """
@@ -38,7 +39,7 @@ ORGANISER = "Dr1ver"
 BASE_URL = "https://www.dr1ver.fr"
 LISTING_URL = BASE_URL + "/evenements/"
 
-KEEP_TRAINING = False       # see the docstring: a course, and the venue is not named
+KEEP_TRAINING = True        # see the docstring: a course in your own car
 MAX_DETAIL_PAGES = 8
 
 LD_RE = re.compile(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.S | re.I)
@@ -128,13 +129,15 @@ async def fetch() -> list[RawEvent]:
                     price = None
 
             title = re.sub(r"\s+(?:à|au|aux|près de)\s+[^×x]*$", "", name) or name
+            if is_training:
+                title += " (car control course)"
             out.append(RawEvent(
                 source=SOURCE_SLUG, organiser=ORGANISER, circuit_raw=circuit,
                 event_date=d, booking_url=url or LISTING_URL, title=title,
                 price_text=price, currency="EUR",
                 sold_out="soldout" in str(offers.get("availability") or "").lower(),
                 notes=("Open pit lane, own car" if is_track_day
-                       else "Car control course in your own car on a watered airfield"),
+                       else "Course, own car: car control exercises on a watered airfield near Reims"),
                 session="day", external_id=f"dr1ver-{slug}", region="EU",
             ))
     return out

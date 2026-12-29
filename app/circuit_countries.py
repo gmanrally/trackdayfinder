@@ -135,6 +135,7 @@ CIRCUIT_COUNTRY: dict[str, str] = {
     "Circuit de Bresse":            "France",
     "Le Luc (circuit du Var)":      "France",
     "Clastres":                     "France",
+    "Juvincourt":                   "France",
     "Nogaro":                       "France",
     "Fay de Bretagne":              "France",
     "Vaison Piste":                 "France",

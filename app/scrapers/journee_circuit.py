@@ -18,14 +18,17 @@ schema.org Event block per day, whatever language the visitor is shown:
 
 Kept: events named "Roulage libre …". The "Journée complète" offer is the
 day price; morning and afternoon prices go in the notes.
-Dropped: "Stage de perfectionnement …" (a course with classroom, workshops
-and an instructor on board, sold per trainee) and anything cancelled or
-postponed.
+Kept since the owner's ruling of 29 December 2026 that courses in your own car
+are listed: "Stage de perfectionnement niveau N …", a one-day course "avec
+votre voiture" (classroom, workshops on track, an instructor on board, sold
+per trainee).
+Dropped: anything else, and anything cancelled or postponed.
 
 Written December 2026 when Europa Trackdays began refusing our scraper.
 """
 from __future__ import annotations
 import json
+import re
 from datetime import date
 from ._base import RawEvent, get_html
 
@@ -43,6 +46,7 @@ CIRCUITS = [
     ("charade", "Charade"), ("chambley", "Chambley"), ("abbeville", "Abbeville"),
 ]
 GONE = ("SoldOut", "OutOfStock", "Discontinued")
+COURSE_LEVEL_RE = re.compile(r"niveau\s+(\d)", re.I)
 
 
 def _euros(value) -> int | None:
@@ -77,7 +81,9 @@ async def fetch() -> list[RawEvent]:
     for ev in events:
         name = " ".join((ev.get("name") or "").split())
         status = (ev.get("eventStatus") or "").rsplit("/", 1)[-1]
-        if not name.lower().startswith("roulage libre") or status not in ("", "EventScheduled", "EventRescheduled"):
+        low = name.lower()
+        is_course = low.startswith("stage de perfectionnement")
+        if not (low.startswith("roulage libre") or is_course) or status not in ("", "EventScheduled", "EventRescheduled"):
             continue
         try:
             d = date.fromisoformat((ev.get("startDate") or "")[:10])
@@ -115,9 +121,14 @@ async def fetch() -> list[RawEvent]:
         if afternoon:
             parts.append(f"afternoon €{afternoon}")
         notes = ("Also sold by the half day: " + ", ".join(parts)) if parts else None
+        title = "Roulage libre"
+        if is_course:
+            level = COURSE_LEVEL_RE.search(name)
+            title = "Stage de perfectionnement" + (f" niveau {level.group(1)}" if level else "") + " (driving course)"
+            notes = "Course, own car: classroom, exercises on track, instructor on board"
         out.append(RawEvent(
             source=SOURCE_SLUG, organiser=ORGANISER, circuit_raw=circuit,
-            event_date=d, booking_url=url, title="Roulage libre",
+            event_date=d, booking_url=url, title=title,
             price_text=f"€{day}" if day else None, currency="EUR",
             sold_out=bool(offers) and open_offers == 0,
             notes=notes, session="day",

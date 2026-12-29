@@ -26,9 +26,18 @@ Perfektions-Drifttraining here for the Drift-Trackday); that is in the notes.
 The booking link is the programme's own page, not the row's pre-filled
 request form: one of those carried the wrong date when this was written.
 
-Left out: Drifttraining, Perfektions-Drifttraining, AREA M Track Drift
-Experience and Rennstreckentraining, which are taught courses, and
-"Trackday on Ice (Österreich)", which is not at the Sachsenring and whose
+Kept since the owner's ruling of 29 December 2026 that courses in your own car
+are listed:
+  Drifttraining              one-day drift course on the watered handling
+                             course, your own car or one hired from the centre
+  Perfektions-Drifttraining  the advanced drift course, same choice of car
+  Rennstreckentraining       circuit driving course on the Grand Prix circuit,
+                             own car only
+Each programme's own page gives its own-car price, so a run makes one request
+per programme that has a coming date: six at most.
+
+Left out: AREA M Track Drift Experience, driven in the centre's BMW M cars,
+and "Trackday on Ice (Österreich)", which is not at the Sachsenring and whose
 venue the page does not name.
 
 Written December 2026 when Europa Trackdays began refusing our scraper.
@@ -46,6 +55,9 @@ BASE_URL = "https://www.sachsenring.de"
 PROGRAMMES = BASE_URL + "/sportfahrertraining/pkw-sportfahrprogramme"
 TRACKDAY_URL = PROGRAMMES + "/trackday/"
 DRIFT_URL = PROGRAMMES + "/drift-trackday/"
+DRIFT_COURSE_URL = PROGRAMMES + "/drifttraining/"
+DRIFT_ADVANCED_URL = PROGRAMMES + "/perfektions-drifttraining/"
+CIRCUIT_COURSE_URL = PROGRAMMES + "/rennstreckentraining/"
 
 # heading on the overview page (lower case) -> (id part, title, programme page, note)
 KEEP = {
@@ -53,7 +65,17 @@ KEEP = {
                  "own car, two groups; at least one circuit training course is required beforehand"),
     "drift-trackday": ("drift", "Drift-Trackday (free drifting on the watered circuit)", DRIFT_URL,
                        "own car; a Perfektions-Drifttraining at the Sachsenring is required beforehand"),
+    "drifttraining": ("driftkurs", "Drifttraining (drift course)", DRIFT_COURSE_URL,
+                      "Course, own car or one hired from the centre: a day on the watered handling "
+                      "course, at most 8 cars; a car basic training course is required beforehand"),
+    "perfektions-drifttraining": ("perfdrift", "Perfektions-Drifttraining (advanced drift course)",
+                                  DRIFT_ADVANCED_URL,
+                                  "Course, own car or one hired from the centre; a Sachsenring "
+                                  "Drifttraining is required beforehand"),
+    "rennstreckentraining": ("rennkurs", "Rennstreckentraining (circuit driving course)", CIRCUIT_COURSE_URL,
+                             "Course, own car only: taught laps of the Grand Prix circuit, helmet required"),
 }
+OWN_CAR_RE = re.compile(r"eigene[mns]\s+auto", re.I)
 OVERVIEW_RE = re.compile(r"/terminuebersicht-(20\d\d)-fuer-pkw-sportfahrprogramme/?")
 DAY_RE = re.compile(r"^\s*(\d{1,2})\.(\d{1,2})\.\s*(.*)$")
 PRICE_RE = re.compile(r"(\d[\d.]*)(?:,(\d\d))?(?:,-)?\s*€")
@@ -67,9 +89,9 @@ def _text(node) -> str:
 
 def _own_car_price(tree) -> str | None:
     """'596.50' from the price table row that says 'mit eigenem Auto'."""
-    for row in tree.css("table.ce-table tr"):
+    for row in tree.css("table tr"):
         line = _text(row)
-        if "eigenem auto" in line.lower():
+        if OWN_CAR_RE.search(line):
             m = PRICE_RE.search(line)
             if m:
                 whole = m.group(1).replace(".", "")
@@ -122,13 +144,15 @@ async def fetch() -> list[RawEvent]:
                         found.append((kind, d, extra, bool(FULL_RE.search(state))))
                 node = node.next
     if not sections:
-        raise RuntimeError("no Trackday or Drift-Trackday section on the Sachsenring dates overview")
+        raise RuntimeError("none of the known programme sections on the Sachsenring dates overview")
 
     prices = {"trackday": _own_car_price(trackday_page)}
-    if any(kind == "drift-trackday" and d >= today for kind, d, *_ in found):
+    for kind in KEEP:
+        if kind == "trackday" or not any(k == kind and d >= today for k, d, *_ in found):
+            continue
         await asyncio.sleep(0.5)
         try:
-            prices["drift-trackday"] = _own_car_price(await get_html(DRIFT_URL, timeout=40.0))
+            prices[kind] = _own_car_price(await get_html(KEEP[kind][2], timeout=40.0))
         except Exception:
             pass        # the dates still stand without a price
 

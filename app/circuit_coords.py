@@ -168,6 +168,8 @@ CIRCUIT_COORDS: dict[str, tuple[float, float]] = {
     "Tazio Nuvolari Circuit":                  (45.1611,  9.4117),
     "Le Luc (circuit du Var)":                 (43.3878,  6.3878),
     "Clastres":                                (49.7531,  3.2336),
+    "Le Laquais":                              (45.4400,  5.2770),   # Champier, Isère (town accuracy)
+    "Juvincourt":                              (49.4370,  3.8830),   # airfield at Juvincourt-et-Damary, Aisne (town accuracy)
     "Pau Arnos":                               (43.4131, -0.4358),
     "Franciacorta":                            (45.5872,  9.9928),
     "Boxberg":                                 (49.4892,  9.6603),
