@@ -98,6 +98,10 @@ def _delta_prune(source: str, run_start: datetime) -> int:
 # Sources that only fill gaps: a row of theirs stands until a direct source
 # lists the same day, then gives way to it.
 GAP_FILLER_SOURCES = {"europa"}
+# Circuits the europa scraper filed under another circuit's name. Its alias
+# table sent "Tazio Nuvolari" (Cervesina) to Vairano as a placeholder, so a
+# held row for a Cervesina day reads "Autodromo di Vairano".
+_GAP_FILLER_CIRCUIT = {"Autodromo di Vairano": "Circuito Tazio Nuvolari"}
 _ORG_STOP = {"circuit", "circuits", "de", "du", "la", "le", "les", "des", "di", "et", "the",
              "of", "and", "trackday", "trackdays", "track", "events", "event", "day", "days",
              "club", "racing", "motorsport", "autodromo", "arena", "team"}
@@ -150,7 +154,9 @@ def _yield_gap_fillers(source: str) -> int:
         held = s.exec(select(Event).where(Event.source.in_(GAP_FILLER_SOURCES),
                                           Event.event_date >= today)).all()
         for g in held:
+            circuit = _GAP_FILLER_CIRCUIT.get(g.circuit, g.circuit)
             match = next((d for d in by_day.get((g.event_date, g.circuit), [])
+                          + (by_day.get((g.event_date, circuit), []) if circuit != g.circuit else [])
                           if _same_organiser(g.organiser, d.organiser)), None)
             if match is None:
                 continue
